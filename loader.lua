@@ -12,17 +12,14 @@
 local GAMES = {
     {
         Name = "Blox Fruits",
-        Places = {
-            [2753915549] = "First Sea",
-            [4442272183] = "Second Sea",
-            [7449423635] = "Third Sea",
+        Places = {},
+        Universes = {
+            [994732206] = true,
         },
-        Universes = {},
         URL = "https://api.jnkie.com/api/v1/luascripts/public/29dd7c5d177ff5208d58a9745b120192284f54cfb24e31f6b5e7154124a6f1f8/download",
         ReadyGui = "AppleHub_NIER_UI",
         ReadyAttribute = "NierReady",
     },
-    -- Add more entries here, using the example above.
 }
 
 local CONFIG = {
