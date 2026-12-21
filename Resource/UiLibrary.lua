@@ -1,3 +1,4 @@
+-- APPLEHUB_LIBRARY_V1
 local Library = {
     AppleHubLibraryVersion = 1,
     SoundVolume = 0.8, SoundEnabled = true,
