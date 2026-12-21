@@ -14,7 +14,7 @@ local GAMES = {
         Name = "Blox Fruits",
         Places = {},
         Universes = {
-            [994732206] = true,
+          [994732206] = true,
         },
         URL = "https://api.jnkie.com/api/v1/luascripts/public/29dd7c5d177ff5208d58a9745b120192284f54cfb24e31f6b5e7154124a6f1f8/download",
         ReadyGui = "AppleHub_NIER_UI",
