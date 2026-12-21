@@ -16,9 +16,10 @@ local GAMES = {
         Universes = {
           [994732206] = true,
         },
-        URL = "https://api.jnkie.com/api/v1/luascripts/public/29dd7c5d177ff5208d58a9745b120192284f54cfb24e31f6b5e7154124a6f1f8/download",
+        URL = "https://api.xngotrouter.indevs.in/loader/v1/raw/229cz4a1t0mx",
         ReadyGui = "AppleHub_NIER_UI",
         ReadyAttribute = "NierReady",
+        Heartbeat = true,
     },
 }
 
@@ -6150,6 +6151,52 @@ local function waitUntilMin()
     return alive and not cancelled
 end
 
+-- xNgot API. Kept in one table to avoid adding many top-level locals.
+local XN = { Base = "https://api.xngotrouter.indevs.in", Interval = 60 }
+
+function XN.connect()
+    local Http = game:GetService("HttpService")
+    local send = (syn and syn.request) or http_request or request
+    local hwid = gethwid and gethwid()
+    assert(send and hwid, "Executor needs request and gethwid")
+    local fingerprint = Http:GenerateGUID(false)
+
+    local function post(path, payload)
+        -- A fresh handshake token is required for every request.
+        local challenge = send({
+            Url = XN.Base .. "/api/handshake",
+            Method = "POST",
+            Headers = { ["x-xngot-fingerprint"] = fingerprint },
+        })
+        assert(tonumber(challenge.StatusCode or challenge.Status) == 200, "Handshake failed: " .. tostring(challenge.Body))
+        local response = send({
+            Url = XN.Base .. path,
+            Method = "POST",
+            Headers = {
+                ["Content-Type"] = "application/json",
+                ["x-xngot-fingerprint"] = fingerprint,
+                ["x-xngot-handshake"] = Http:JSONDecode(challenge.Body).token,
+                ["x-xngot-request-id"] = Http:GenerateGUID(false):lower(),
+            },
+            Body = Http:JSONEncode(payload),
+        })
+        return tonumber(response.StatusCode or response.Status), response.Body
+    end
+
+    local payload = { hwid = hwid, roblox_user_id = Players.LocalPlayer.UserId, place_id = game.PlaceId }
+    return function(isActive)
+        task.spawn(function()
+            while isActive() do
+                local ok, status, body = pcall(post, "/api/v1/heartbeat", payload)
+                if not ok or status ~= 200 then
+                    warn("xNgot Hub heartbeat failed: " .. tostring(ok and body or status))
+                end
+                task.wait(XN.Interval)
+            end
+        end)
+    end
+end
+
 local function launch()
     setRow(1,"active")
     setProgress(.06)
@@ -6175,6 +6222,13 @@ local function launch()
     cue("rbxassetid://12221967",1.10)
 
     setRow(2,"active")
+    local startHeartbeat
+    if route.Heartbeat then
+        setStatus(T.check,"Handshake...")
+        local authOK,authError,authReason=timedCall(function() startHeartbeat=XN.connect() end,CONFIG.DownloadTimeout)
+        if not alive or authReason=="cancelled" then return end
+        if not authOK then warn("[AppleHub Loader] Heartbeat disabled: "..tostring(authError)) end
+    end
     local url=type(route.URL)=="string" and route.URL:match("^%s*(.-)%s*$") or ""
     local filename=type(route.LocalFile)=="string" and route.LocalFile or ""
     local ok,source,reason
@@ -6239,6 +6293,15 @@ local function launch()
         if not runOK then warn("[AppleHub Loader] Script execution error: "..tostring(runError)) end
         unlock()
     end)
+    if startHeartbeat then
+        -- A newer launch replaces the old heartbeat loop.
+        local token={}
+        if env then env.__AppleHubHeartbeat=token end
+        startHeartbeat(function()
+            if finished and not runOK then return false end
+            return not env or env.__AppleHubHeartbeat==token
+        end)
+    end
     local function newGuiReady()
         if not readyName then return false end
         local root=playerGui:FindFirstChild(readyName)
