@@ -97,7 +97,7 @@ local playerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local NIER_REVISION = 18
 local HUB_WINDOW_ID = "AppleHub_NIER_UI"
-local HUB_TITLE = "Apple Cat Hub"
+local HUB_TITLE = "APPLE CAT HUB | NEXT GEN"
 local function brandKey(value)
     if type(value) ~= "string" then return "" end
     return (value:lower():gsub("[%s_%-]", ""))
