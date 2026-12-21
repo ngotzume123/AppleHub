@@ -20,6 +20,7 @@ local GAMES = {
         ReadyGui = "AppleHub_NIER_UI",
         ReadyAttribute = "NierReady",
         Heartbeat = true,
+        ScriptId = "229cz4a1t0mx",
     },
 }
 
@@ -6154,7 +6155,8 @@ end
 -- xNgot API. Kept in one table to avoid adding many top-level locals.
 local XN = { Base = "https://api.xngotrouter.indevs.in", Interval = 60 }
 
-function XN.connect()
+function XN.connect(scriptId)
+    assert(type(scriptId) == "string" and #scriptId == 12 and scriptId:match("^[a-z0-9]+$"), "Missing or invalid raw script ID")
     local Http = game:GetService("HttpService")
     local send = (syn and syn.request) or http_request or request
     local hwid = gethwid and gethwid()
@@ -6183,8 +6185,13 @@ function XN.connect()
         return tonumber(response.StatusCode or response.Status), response.Body
     end
 
-    local payload = { hwid = hwid, roblox_user_id = Players.LocalPlayer.UserId, place_id = game.PlaceId }
-    return function(isActive)
+    local payload = { hwid = hwid, roblox_user_id = Players.LocalPlayer.UserId, place_id = game.PlaceId, script_id = scriptId }
+    local function downloadRaw()
+        local status, body = post("/loader/v1/raw/" .. scriptId, payload)
+        assert(status == 200, "Raw download failed (HTTP " .. tostring(status) .. "): " .. tostring(body):sub(1, 300))
+        return body
+    end
+    local function startHeartbeat(isActive)
         task.spawn(function()
             while isActive() do
                 local ok, status, body = pcall(post, "/api/v1/heartbeat", payload)
@@ -6195,6 +6202,7 @@ function XN.connect()
             end
         end)
     end
+    return { downloadRaw = downloadRaw, startHeartbeat = startHeartbeat }
 end
 
 local function launch()
@@ -6222,12 +6230,14 @@ local function launch()
     cue("rbxassetid://12221967",1.10)
 
     setRow(2,"active")
-    local startHeartbeat
-    if route.Heartbeat then
+    local connection, startHeartbeat
+    if route.ScriptId or route.Heartbeat then
         setStatus(T.check,"Handshake...")
-        local authOK,authError,authReason=timedCall(function() startHeartbeat=XN.connect() end,CONFIG.DownloadTimeout)
+        local authOK,authResult,authReason=timedCall(function() return XN.connect(route.ScriptId) end,CONFIG.DownloadTimeout)
         if not alive or authReason=="cancelled" then return end
-        if not authOK then warn("[AppleHub Loader] Heartbeat disabled: "..tostring(authError)) end
+        if not authOK then return fail(2,T.failed,tostring(authResult)) end
+        connection=authResult
+        if route.Heartbeat then startHeartbeat=connection.startHeartbeat end
     end
     local url=type(route.URL)=="string" and route.URL:match("^%s*(.-)%s*$") or ""
     local filename=type(route.LocalFile)=="string" and route.LocalFile or ""
@@ -6235,7 +6245,12 @@ local function launch()
     if url~="" then
         if not url:match("^https://[^%s]+$") then return fail(2,T.failed,T.invalidURL) end
         setStatus(T.download,T.network)
-        ok,source,reason=timedCall(function() return game:HttpGet(url) end,CONFIG.DownloadTimeout)
+        if route.ScriptId then
+            if url ~= XN.Base .. "/loader/v1/raw/" .. route.ScriptId then return fail(2,T.failed,"Raw URL and ScriptId do not match.") end
+            ok,source,reason=timedCall(connection.downloadRaw,CONFIG.DownloadTimeout)
+        else
+            ok,source,reason=timedCall(function() return game:HttpGet(url) end,CONFIG.DownloadTimeout)
+        end
     elseif filename~="" then
         if type(readfile)~="function" then return fail(2,T.failed,T.fileUnavailable) end
         setStatus(T.localRead,T.file)
