@@ -22,6 +22,18 @@ local GAMES = {
         Heartbeat = true,
         ScriptId = "229cz4a1t0mx",
     },
+    {
+        Name = "Driving Empire",
+        Places = {},
+        Universes = {
+          [1202096104] = true,
+        },
+        URL = "https://api.xngotrouter.indevs.in/loader/v1/raw/vsw4kakqhsdo",
+        ReadyGui = "AppleHub_NIER_UI",
+        ReadyAttribute = "NierReady",
+        Heartbeat = true,
+        ScriptId = "vsw4kakqhsdo",
+    },
 }
 
 local CONFIG = {
