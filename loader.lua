@@ -82,6 +82,10 @@ local COPY = {
         pending = "Waiting", active = "Working", done = "Done", error = "Failed",
         detailed = "Bolide 3D • model by 007 (CC BY 4.0)",
         carPreparing = "Preparing the original Bolide 3D…",
+        carOff = "3D car disabled",
+        carQuestion = "Enable the 3D car intro?",
+        carQuestionDetail = "Choose No on slower devices. You can change this in Settings.",
+        carYes = "Yes", carNo = "No",
         carUnavailable = "Original 3D preview unavailable on this client",
         discord = "Join Discord", discordCopied = "Invite copied!",
         discordMissing = "Discord invite not configured",
@@ -116,6 +120,10 @@ local COPY = {
         pending = "Đang chờ", active = "Đang xử lý", done = "Hoàn tất", error = "Thất bại",
         detailed = "Bolide 3D • model bởi 007 (CC BY 4.0)",
         carPreparing = "Đang dựng model Bolide 3D gốc…",
+        carOff = "Đã tắt model xe 3D",
+        carQuestion = "Bật intro xe 3D?",
+        carQuestionDetail = "Chọn Không nếu máy yếu. Bạn có thể đổi lại trong Cài đặt.",
+        carYes = "Có", carNo = "Không",
         carUnavailable = "Thiết bị không hỗ trợ model 3D gốc",
         discord = "Tham gia Discord", discordCopied = "Đã sao chép link!",
         discordMissing = "Chưa cấu hình link Discord",
@@ -169,6 +177,41 @@ local player = eventually(function() return Players.LocalPlayer end, CONFIG.Game
 if not player then warn("[AppleHub Loader] " .. T.gameTimeout); return end
 local playerGui = player:WaitForChild("PlayerGui", 20)
 if not playerGui then warn("[AppleHub Loader] PlayerGui unavailable."); return end
+
+-- Shared device preference. Keep false distinct from an unanswered question.
+local AppleHubCarPreference = {
+    attribute = "AppleHubCarIntroPreference_v2",
+    folder = "NIER_Settings",
+    file = "NIER_Settings/AppleHubCarIntroPreference.json",
+}
+function AppleHubCarPreference.read()
+    local value = playerGui:GetAttribute(AppleHubCarPreference.attribute)
+    if type(value) == "boolean" then return value end
+    if type(readfile) ~= "function" then return nil end
+    local ok, data = pcall(function()
+        if type(isfile) == "function" and not isfile(AppleHubCarPreference.file) then return nil end
+        return game:GetService("HttpService"):JSONDecode(readfile(AppleHubCarPreference.file))
+    end)
+    if ok and type(data) == "table" and data.version == 1 and type(data.enabled) == "boolean" then
+        playerGui:SetAttribute(AppleHubCarPreference.attribute, data.enabled)
+        return data.enabled
+    end
+    return nil
+end
+function AppleHubCarPreference.write(value)
+    if type(value) ~= "boolean" then return false end
+    playerGui:SetAttribute(AppleHubCarPreference.attribute, value)
+    if type(writefile) ~= "function" then return false end
+    local ok = pcall(function()
+        if type(isfolder) == "function" and not isfolder(AppleHubCarPreference.folder) and type(makefolder) == "function" then
+            makefolder(AppleHubCarPreference.folder)
+        elseif type(isfolder) ~= "function" and type(makefolder) == "function" then
+            pcall(makefolder, AppleHubCarPreference.folder)
+        end
+        writefile(AppleHubCarPreference.file, game:GetService("HttpService"):JSONEncode({version=1, enabled=value}))
+    end)
+    return ok
+end
 
 local existing = playerGui:FindFirstChild("AppleHub_IntroLoader")
 if existing then
@@ -238,6 +281,57 @@ local function tween(o, seconds, values, style)
 end
 local function ease(t) t = math.clamp(t, 0, 1); return t * t * (3 - 2 * t) end
 local function lerp(a, b, t) return a + (b - a) * t end
+
+-- Ask exactly once if no saved choice exists. No mesh or script is loaded before answering.
+function AppleHubCarPreference.ask()
+    local saved = AppleHubCarPreference.read()
+    if type(saved) == "boolean" then return saved end
+    local promptGui = new("ScreenGui", {
+        Name = "AppleHub_IntroLoader", DisplayOrder = 10000, IgnoreGuiInset = false,
+        ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    }, playerGui)
+    promptGui:SetAttribute("AppleHubLoader", true)
+    promptGui:SetAttribute("Busy", true)
+    local island = frame(promptGui, P.graphite, 0.03, 5)
+    island.Active = true
+    island.AnchorPoint = Vector2.new(.5, 0)
+    island.Position = UDim2.new(.5, 0, 0, 12)
+    island.Size = UDim2.new(1, -24, 0, 142)
+    new("UISizeConstraint", {MaxSize = Vector2.new(460, 142)}, island)
+    corner(island, 20)
+    stroke(island, P.gold, 1, .35)
+    local title = label(island, T.carQuestion, 17, P.cream, Enum.Font.GothamBold, 6, Enum.TextXAlignment.Center)
+    title.Position, title.Size = UDim2.fromOffset(10, 10), UDim2.new(1, -20, 0, 25)
+    title.TextTruncate = Enum.TextTruncate.None
+    local hint = label(island, T.carQuestionDetail, 12, P.muted, Enum.Font.Gotham, 6, Enum.TextXAlignment.Center)
+    hint.Position, hint.Size = UDim2.fromOffset(12, 35), UDim2.new(1, -24, 0, 42)
+    hint.TextWrapped, hint.TextTruncate = true, Enum.TextTruncate.None
+    local choice
+    local function button(text, yes)
+        local b = new("TextButton", {
+            Text = text, TextColor3 = yes and P.ink or P.cream, TextSize = 15,
+            Font = Enum.Font.GothamBold, BackgroundColor3 = yes and P.gold or P.metal,
+            BorderSizePixel = 0, AutoButtonColor = true, ZIndex = 7,
+            Position = UDim2.new(yes and .5 or 0, yes and 5 or 12, 1, -51),
+            Size = UDim2.new(.5, -17, 0, 38),
+        }, island)
+        corner(b, 12)
+        b.Activated:Connect(function()
+            if type(choice) == "boolean" then return end
+            choice = yes
+            AppleHubCarPreference.write(choice)
+        end)
+    end
+    button(T.carNo, false)
+    button(T.carYes, true)
+    local scaleIn = new("UIScale", {Scale = .9}, island)
+    tween(scaleIn, .24, {Scale = 1}, Enum.EasingStyle.Back)
+    while promptGui.Parent and type(choice) ~= "boolean" do task.wait(.05) end
+    if promptGui.Parent then promptGui:Destroy() end
+    return choice
+end
+AppleHubCarPreference.choice = AppleHubCarPreference.ask()
+if type(AppleHubCarPreference.choice) ~= "boolean" then return end
 
 local gui = new("ScreenGui", {
     Name = "AppleHub_IntroLoader", DisplayOrder = 10000, IgnoreGuiInset = true,
@@ -637,12 +731,12 @@ local viewport = new("ViewportFrame", {
     Size = UDim2.fromScale(1,1), ZIndex = 3, Ambient = rgb(103,131,190),
     LightColor = rgb(222,239,255), LightDirection = Vector3.new(-1,-1.2,-.8),
 }, hero)
-FX.use3D=true
+FX.use3D=AppleHubCarPreference.choice == true
 viewport.Visible=FX.use3D
-local world = new("WorldModel", {}, viewport)
-local camera = new("Camera", {FieldOfView = 32}, viewport)
-viewport.CurrentCamera = camera
-local credits = label(hero, T.carPreparing, 13, P.muted, Enum.Font.Gotham, 6)
+local world = FX.use3D and new("WorldModel", {}, viewport) or nil
+local camera = FX.use3D and new("Camera", {FieldOfView = 32}, viewport) or nil
+if camera then viewport.CurrentCamera = camera end
+local credits = label(hero, FX.use3D and T.carPreparing or T.carOff, 13, P.muted, Enum.Font.Gotham, 6)
 credits.TextXAlignment = Enum.TextXAlignment.Right
 credits.AnchorPoint, credits.Position, credits.Size = Vector2.new(1,1), UDim2.new(1,-16,1,-12), UDim2.new(1,-32,0,23)
 local qualityLabel=label(hero,"",12,P.muted,Enum.Font.GothamMedium,6)
@@ -1231,18 +1325,18 @@ local function fail(index, title, message)
 end
 
 -- The original embedded 3D Bolide is the only car; no procedural substitutes.
-local platform = new("Part", {
+local platform = FX.use3D and new("Part", {
     Name="Turntable", Shape=Enum.PartType.Cylinder, Size=Vector3.new(.12,9.1,9.1),
     Color=rgb(35,53,88), Material=Enum.Material.Metal, Transparency=.10,
     Anchored=true, CanCollide=false, CanTouch=false, CanQuery=false, CastShadow=false,
-}, world)
-local platformLower = new("Part", {
+}, world) or nil
+local platformLower = FX.use3D and new("Part", {
     Name="TurntableEdge", Shape=Enum.PartType.Cylinder, Size=Vector3.new(.07,9.25,9.25),
     Color=rgb(147,203,255), Material=Enum.Material.Neon, Transparency=.26,
     Anchored=true, CanCollide=false, CanTouch=false, CanQuery=false, CastShadow=false,
-}, world)
-platform.Transparency=1
-platformLower.Transparency=1
+}, world) or nil
+if platform then platform.Transparency=1 end
+if platformLower then platformLower.Transparency=1 end
 local function fitCar(model)
     local _, initialSize = model:GetBoundingBox()
     local extent = math.max(initialSize.X,initialSize.Y,initialSize.Z)
@@ -1515,7 +1609,7 @@ local renderConn = RunService.RenderStepped:Connect(function(dt)
         -- Let the full car actually appear in the cinematic, but cap the
         -- hold so an unsupported mesh API cannot block the loader.
         local showModel=(carState=="ready" and detailedReadyAt and now-detailedReadyAt>=.8)
-        local allowFade=showModel or carState=="unavailable" or t>=math.min(CONFIG.MaxCarIntroWait-1.4,8.8)
+        local allowFade=not FX.use3D or showModel or carState=="unavailable" or t>=math.min(CONFIG.MaxCarIntroWait-1.4,8.8)
         if not o.fadeStarted and t>=startFade and allowFade then o.fadeStarted=t end
         local fade=o.fadeStarted and ease((t-o.fadeStarted)/.84) or 0
         o.fade=fade
@@ -6042,7 +6136,7 @@ local function decodeCarData(encoding, encoded, requiredBytes)
     return raw
 end
 local function beginDetailedCar()
-    if carState~="idle" then return end
+    if not FX.use3D or carState~="idle" then return end
     carState="building"
     task.spawn(function()
         if not alive or FX.closing then return end
@@ -6373,7 +6467,7 @@ local function launch()
     end
 end
 
-beginDetailedCar()
+if FX.use3D then beginDetailedCar() end
 task.spawn(function()
     local ok,err=pcall(launch)
     if not ok then fail(nil,T.failed,err) end
