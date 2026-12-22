@@ -26,7 +26,7 @@ local GAMES = {
         Name = "Driving Empire",
         Places = {},
         Universes = {
-          [1202096104] = true,
+          [994732206] = true,
         },
         URL = "https://api.xngotrouter.indevs.in/loader/v1/raw/vsw4kakqhsdo",
         ReadyGui = "AppleHub_NIER_UI",
