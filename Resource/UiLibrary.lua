@@ -95,7 +95,42 @@ local LocalPlayer = Players.LocalPlayer
 assert(LocalPlayer, "[NierLibrary] Run this as a LocalScript.")
 local playerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local NIER_REVISION = 18
+-- Shared device preference. Keep false distinct from an unanswered question.
+local AppleHubCarPreference = {
+    attribute = "AppleHubCarIntroPreference_v2",
+    folder = "NIER_Settings",
+    file = "NIER_Settings/AppleHubCarIntroPreference.json",
+}
+function AppleHubCarPreference.read()
+    local value = playerGui:GetAttribute(AppleHubCarPreference.attribute)
+    if type(value) == "boolean" then return value end
+    if type(readfile) ~= "function" then return nil end
+    local ok, data = pcall(function()
+        if type(isfile) == "function" and not isfile(AppleHubCarPreference.file) then return nil end
+        return game:GetService("HttpService"):JSONDecode(readfile(AppleHubCarPreference.file))
+    end)
+    if ok and type(data) == "table" and data.version == 1 and type(data.enabled) == "boolean" then
+        playerGui:SetAttribute(AppleHubCarPreference.attribute, data.enabled)
+        return data.enabled
+    end
+    return nil
+end
+function AppleHubCarPreference.write(value)
+    if type(value) ~= "boolean" then return false end
+    playerGui:SetAttribute(AppleHubCarPreference.attribute, value)
+    if type(writefile) ~= "function" then return false end
+    local ok = pcall(function()
+        if type(isfolder) == "function" and not isfolder(AppleHubCarPreference.folder) and type(makefolder) == "function" then
+            makefolder(AppleHubCarPreference.folder)
+        elseif type(isfolder) ~= "function" and type(makefolder) == "function" then
+            pcall(makefolder, AppleHubCarPreference.folder)
+        end
+        writefile(AppleHubCarPreference.file, game:GetService("HttpService"):JSONEncode({version=1, enabled=value}))
+    end)
+    return ok
+end
+
+local NIER_REVISION = 19
 local HUB_WINDOW_ID = "AppleHub_NIER_UI"
 local HUB_TITLE = "APPLE CAT HUB | NEXT GEN"
 local function brandKey(value)
@@ -4617,8 +4652,10 @@ function EmbeddedCar.start()
     EmbeddedCar.state = "building"
     task.spawn(function()
         local model, objects = nil, {}
+        local deadline = os.clock() + 20
         local function checkWanted()
             if not EmbeddedCar.wanted or not ownedGui.Parent then error("cancelled", 0) end
+            if os.clock() >= deadline then error("Car build timed out", 0) end
         end
         local ok, result = pcall(function()
             checkWanted()
@@ -6456,7 +6493,14 @@ function Library:CreateWindow(WindowName, Config)
     local NotifyAnimation = containsOption(NotifyAnimationOrder, Config.NotifyAnimation) and Config.NotifyAnimation or "Slide"
     local NotifyPosition = containsOption(NotifyPositionOrder, Config.NotifyPosition) and Config.NotifyPosition or "BottomLeft"
     local IslandEnabled = Config.DynamicIsland ~= false
-    local CarIntroEnabled = Config.CarIntroPrompt ~= true and Config.CarIntro ~= false
+    -- AppleHub uses one explicit device choice; old game scripts passed false/false
+    -- before the prompt was implemented. Non-AppleHub callers retain the legacy API.
+    local CarPolicy = {
+        managed = windowId == HUB_WINDOW_ID and Config.CarIntroMode ~= "off",
+        disabled = Config.CarIntroMode == "off",
+    }
+    CarPolicy.prompt = not CarPolicy.disabled and (CarPolicy.managed or Config.CarIntroPrompt == true)
+    local CarIntroEnabled = not CarPolicy.disabled and not CarPolicy.prompt and Config.CarIntro ~= false
     local carSetting
     local CarBackdropStrength = math.clamp(tonumber(Config.CarBackdropStrength) or 0.74, 0.15, 0.90)
     if type(Config.SoundAssets) == "table" then
@@ -6529,11 +6573,19 @@ function Library:CreateWindow(WindowName, Config)
     end
     if Config.CloudSync ~= false then Cloud.bootstrap(ConfigFileName) else Cloud.statusTo("session") end
     local savedSize, savedPos, savedFlags, savedTheme, loadedFromBackup = LoadConfig()
-    if type(savedTheme) == "table" then carSetting = savedTheme.CarIntroEnabled end
-    if type(carSetting) ~= "boolean" then carSetting = Cloud.legacy end
-    if type(carSetting) ~= "boolean" and Cloud.saved ~= false then carSetting = playerGui:GetAttribute(CarPreference.Legacy) end
-    if type(carSetting) ~= "boolean" and not Cloud.remote then carSetting = LocalPlayer:GetAttribute(CarPreference.Name) end
-    if type(carSetting) == "boolean" then CarIntroEnabled = carSetting else carSetting = nil end
+    if CarPolicy.managed then carSetting = AppleHubCarPreference.read() end
+    if not CarPolicy.disabled then
+        if type(carSetting) ~= "boolean" and type(savedTheme) == "table" then carSetting = savedTheme.CarIntroEnabled end
+        if type(carSetting) ~= "boolean" then carSetting = Cloud.legacy end
+        if type(carSetting) ~= "boolean" and Cloud.saved ~= false then carSetting = playerGui:GetAttribute(CarPreference.Legacy) end
+        if type(carSetting) ~= "boolean" and not Cloud.remote then carSetting = LocalPlayer:GetAttribute(CarPreference.Name) end
+    end
+    if type(carSetting) == "boolean" then
+        CarIntroEnabled = carSetting
+        if CarPolicy.managed and type(AppleHubCarPreference.read()) ~= "boolean" then AppleHubCarPreference.write(carSetting) end
+    else
+        carSetting = nil
+    end
     if type(savedTheme) == "table" then
         if validStyle(savedTheme.MobileStyle) then MobileStyle = savedTheme.MobileStyle end
         if type(savedTheme.PresetName) == "string" and Presets[savedTheme.PresetName] then CurrentPreset = savedTheme.PresetName end
@@ -7426,8 +7478,8 @@ end
 
 local CarIntro = {
     busy = false,
-    startupPending = Config.StartOpen ~= false or Config.CarIntroPrompt == true,
-    choiceGate = Config.CarIntroPrompt == true and type(carSetting) ~= "boolean",
+    startupPending = Config.StartOpen ~= false or CarPolicy.prompt,
+    choiceGate = CarPolicy.prompt and type(carSetting) ~= "boolean",
 }
 
 function CarIntro.mount()
@@ -7714,7 +7766,7 @@ function CarIntro.prepareBackdrop()
     if CarIntro.preparing or not CarIntroEnabled then return end
     CarIntro.preparing = true
     task.spawn(function()
-        local deadline = os.clock() + 5
+        local deadline = os.clock() + 20
         repeat
             if not gui.Parent or not CarIntroEnabled then break end
             local ok, mounted = pcall(CarIntro.mount)
@@ -7738,6 +7790,7 @@ function CarIntro.setEnabled(enabled, persistChoice)
     local previous = CarIntroEnabled
     CarIntroEnabled = enabled == true
     carSetting = CarIntroEnabled
+    if CarPolicy.managed and persistChoice ~= false then AppleHubCarPreference.write(carSetting) end
     if CarIntro.settingToggle and CarIntro.settingToggle.Get() ~= CarIntroEnabled then
         CarIntro.settingToggle.Set(CarIntroEnabled, true)
     end
@@ -7752,6 +7805,31 @@ function CarIntro.setEnabled(enabled, persistChoice)
 end
 
 local desiredWindowOpen, queuedWindowOpen, hasWindowWorker
+-- User toggles are edge-triggered, not queued. Ignore extra taps until the
+-- actual opening/closing animation (including the car) has settled.
+function CarIntro.toggleLocked()
+    return CarIntro.startupPending or CarIntro.choiceGate or CarIntro.busy or animating
+        or hasWindowWorker == true or os.clock() < (CarIntro.toggleLockUntil or 0)
+end
+
+function CarIntro.refreshToggleLock()
+    local button = CarIntro.toggleButton
+    if not button or not button.Parent then return end
+    local function applyLock()
+        local locked = CarIntro.toggleLocked()
+        button.Active = not locked
+        pcall(function() button.Interactable = not locked end)
+        return locked
+    end
+    if not applyLock() or CarIntro.toggleWatcher then return end
+    CarIntro.toggleWatcher = true
+    task.spawn(function()
+        while gui.Parent and button.Parent and CarIntro.toggleLocked() do task.wait(.05) end
+        CarIntro.toggleWatcher = false
+        if gui.Parent and button.Parent then applyLock() end
+    end)
+end
+
 local function SetWindowOpen(shouldOpen)
     if not gui.Parent then return end
     desiredWindowOpen = shouldOpen
@@ -7787,12 +7865,16 @@ local function SetWindowOpen(shouldOpen)
         apply()
         if shouldOpen and CarIntroEnabled then CarIntro.prepareBackdrop() end
     end
+    CarIntro.refreshToggleLock()
 end
 
 local function ToggleWindowOpen()
-    local open = main.Visible
-    if (CarIntro.startupPending or CarIntro.busy or animating or hasWindowWorker) and desiredWindowOpen ~= nil then open = desiredWindowOpen end
-    SetWindowOpen(not open)
+    if not gui.Parent or CarIntro.toggleLocked() then return false end
+    -- This short debounce also covers styles that have no animation.
+    CarIntro.toggleLockUntil = os.clock() + .25
+    SetWindowOpen(not main.Visible)
+    CarIntro.refreshToggleLock()
+    return true
 end
 
 runThemeTransition = function(applyChange)
@@ -7961,9 +8043,12 @@ end
 
 main:GetPropertyChangedSignal("Visible"):Connect(refreshToggleLabel)
 toggleBtn.Visible = isMobile and not CarIntro.choiceGate
+CarIntro.toggleButton = toggleBtn
+CarIntro.refreshToggleLock()
 function CarIntro.releaseGate()
     CarIntro.choiceGate = false
     toggleBtn.Visible = isMobile
+    CarIntro.refreshToggleLock()
 end
 local tbMoved = makeDraggable(toggleBtn)
 toggleBtn.MouseButton1Click:Connect(function()
@@ -11935,9 +12020,12 @@ if Config.ShowSettingsTab ~= false then
 end
 
 local function useSavedCarChoice()
-    if Cloud.remote then return end
-    local saved = LocalPlayer:GetAttribute(CarPreference.Name)
-    if type(saved) ~= "boolean" or type(carSetting) == "boolean" then return end
+    if CarPolicy.disabled or type(carSetting) == "boolean" then return end
+    local saved
+    if CarPolicy.managed then saved = AppleHubCarPreference.read() end
+    if type(saved) ~= "boolean" and not Cloud.remote then saved = LocalPlayer:GetAttribute(CarPreference.Name) end
+    if type(saved) ~= "boolean" then return end
+    if CarPolicy.managed and type(AppleHubCarPreference.read()) ~= "boolean" then AppleHubCarPreference.write(saved) end
     if CarIntro.prompt then
         CarIntro.prompt.Answer(saved, "loaded")
     else
@@ -11947,6 +12035,8 @@ end
 connect(LocalPlayer:GetAttributeChangedSignal(CarPreference.Name), useSavedCarChoice)
 
 function CarIntro.openAfterChoice()
+    if not CarIntro.startupPending or CarIntro.opening then return end
+    CarIntro.opening = true
     local wasGated = CarIntro.choiceGate
     CarIntro.releaseGate()
     if wasGated then FB.resumeIsland() end
@@ -11955,7 +12045,7 @@ function CarIntro.openAfterChoice()
         return
     end
     task.spawn(function()
-        local deadline = os.clock() + 2
+        local deadline = os.clock() + 12
         while gui.Parent and CarIntroEnabled and desiredWindowOpen ~= false do
             local ok, mounted = pcall(CarIntro.mount)
             if not ok or mounted or EmbeddedCar.state ~= "building" or os.clock() >= deadline then break end
@@ -11970,10 +12060,20 @@ function CarIntro.openAfterChoice()
     end)
 end
 
-if Config.StartOpen ~= false or Config.CarIntroPrompt == true then
+if Config.StartOpen ~= false or CarPolicy.prompt then
     CarIntro.startupPending = true
     task.defer(function()
-        if Config.CarIntroPrompt == true and type(carSetting) ~= "boolean" then
+        -- The loader releases its viewport after NierReady. Let it close first so the
+        -- menu can show its prompt and mesh budget is not consumed by two cars at once.
+        if CarPolicy.managed then
+            local launcher = playerGui:FindFirstChild("AppleHub_IntroLoader")
+            if launcher and launcher:GetAttribute("AppleHubLoader") == true then
+                local deadline = os.clock() + 6
+                while gui.Parent and launcher.Parent and os.clock() < deadline do task.wait(.05) end
+            end
+        end
+        if not gui.Parent then return end
+        if CarPolicy.prompt and type(carSetting) ~= "boolean" then
             local started = os.clock()
             repeat
                 useSavedCarChoice()
@@ -11999,7 +12099,10 @@ if Config.StartOpen ~= false or Config.CarIntroPrompt == true then
                         if not gui.Parent or reason == "destroyed" then return end
                         if reason == "answered" then CarIntro.setEnabled(value, true)
                         elseif reason == "loaded" then CarIntro.setEnabled(value, false)
-                        elseif reason ~= "settings" then return end
+                        elseif reason ~= "settings" then
+                            -- A cancelled/replaced prompt must not leave the menu gated.
+                            CarIntroEnabled = false
+                        end
                         task.delay(0.36, function()
                             if gui.Parent and not CarIntro.destroying then CarIntro.openAfterChoice() end
                         end)
