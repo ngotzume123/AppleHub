@@ -75,6 +75,8 @@ local COPY = {
         success = "Hub launched", successDetail = "Your script is ready.",
         started = "Script started", unconfirmed = "The script is still running; its UI was not confirmed. You can hide the loader.",
         unsupported = "Unsupported game", unsupportedDetail = "No script is configured for this game.",
+        keyPrompt = "Enter your access key",
+        accessCheck = "Verifying Apple Cat access…", accessFailed = "Cannot verify script access. Try again.", scriptBanned = "This account is banned from Apple Cat Hub.",
         failed = "Launch failed", close = "Close", cancel = "Cancel", hide = "Hide",
         game = "GAME", stage = "LAUNCH STATUS", loading = "Detecting game...",
         place = "Place ID", universe = "Universe ID",
@@ -113,6 +115,8 @@ local COPY = {
         success = "Đã khởi chạy", successDetail = "Script đã sẵn sàng.",
         started = "Script đã bắt đầu", unconfirmed = "Script vẫn đang chạy nhưng chưa xác nhận được UI. Bạn có thể ẩn loader.",
         unsupported = "Game không được hỗ trợ", unsupportedDetail = "Chưa có script được cấu hình cho game này.",
+        keyPrompt = "Nhập key để truy cập",
+        accessCheck = "Đang xác minh quyền Apple Cat…", accessFailed = "Không xác minh được quyền script. Hãy thử lại.", scriptBanned = "Tài khoản này đã bị ban khỏi Apple Cat Hub.",
         failed = "Khởi chạy thất bại", close = "Đóng", cancel = "Hủy", hide = "Ẩn",
         game = "GAME", stage = "TRẠNG THÁI KHỞI CHẠY", loading = "Đang nhận diện game...",
         place = "Place ID", universe = "Universe ID",
@@ -6259,56 +6263,249 @@ local function waitUntilMin()
 end
 
 -- xNgot API. Kept in one table to avoid adding many top-level locals.
-local XN = { Base = "https://api.xngotrouter.indevs.in", Interval = 60 }
-
-function XN.connect(scriptId)
-    assert(type(scriptId) == "string" and #scriptId == 12 and scriptId:match("^[a-z0-9]+$"), "Missing or invalid raw script ID")
+local AppleCatGateway = {}
+do
     local Http = game:GetService("HttpService")
-    local send = (syn and syn.request) or http_request or request
-    local hwid = gethwid and gethwid()
-    assert(send and hwid, "Executor needs request and gethwid")
-    local fingerprint = Http:GenerateGUID(false)
-
-    local function post(path, payload)
-        -- A fresh handshake token is required for every request.
-        local challenge = send({
-            Url = XN.Base .. "/api/handshake",
-            Method = "POST",
-            Headers = { ["x-xngot-fingerprint"] = fingerprint },
-        })
-        assert(tonumber(challenge.StatusCode or challenge.Status) == 200, "Handshake failed: " .. tostring(challenge.Body))
-        local response = send({
-            Url = XN.Base .. path,
-            Method = "POST",
-            Headers = {
-                ["Content-Type"] = "application/json",
-                ["x-xngot-fingerprint"] = fingerprint,
-                ["x-xngot-handshake"] = Http:JSONDecode(challenge.Body).token,
-                ["x-xngot-request-id"] = Http:GenerateGUID(false):lower(),
-            },
-            Body = Http:JSONEncode(payload),
-        })
-        return tonumber(response.StatusCode or response.Status), response.Body
+    local player = Players.LocalPlayer
+    local endpoint = "https://api.xngotrouter.indevs.in"
+    local fingerprint = Http:GenerateGUID(false):lower()
+    local handshake, expires = nil, 0
+    local blocked = false
+    local transport = type(request)=="function" and request
+        or type(http_request)=="function" and http_request
+        or type(syn)=="table" and type(syn.request)=="function" and syn.request
+        or type(http)=="table" and type(http.request)=="function" and http.request
+        or nil
+    if not transport and type(getgenv)=="function" then
+        local ok, env = pcall(getgenv)
+        if ok and type(env)=="table" then
+            transport = type(env.request)=="function" and env.request
+                or type(env.http_request)=="function" and env.http_request
+                or type(env.http)=="table" and type(env.http.request)=="function" and env.http.request
+                or nil
+        end
     end
+    function AppleCatGateway:Blocked() return blocked end
+    function AppleCatGateway:Available() return transport ~= nil end
+    local function exchange(path,body,headers,wantRaw)
+        if blocked then return nil,"script_banned" end
+        if not transport then return nil,"unsupported" end
+        local ok,encoded=pcall(Http.JSONEncode,Http,body or {})
+        if not ok then return nil,"encode" end
+        local h={["Content-Type"]="application/json",["Accept"]=wantRaw and "text/plain" or "application/json",["x-xngot-fingerprint"]=fingerprint}
+        for k,v in pairs(headers or {}) do h[k]=v end
+        local success,res=pcall(transport,{Url=endpoint..path,Method="POST",Headers=h,Body=encoded})
+        if not success or type(res)~="table" then return nil,"network" end
+        local status=tonumber(res.StatusCode or res.Status or res.status_code or res.status)
+        local raw=res.Body or res.body
+        if not status or type(raw)~="string" or #raw>8*1024*1024 then return nil,"response" end
+        if wantRaw and status==200 then return raw end
+        local decoded,data=pcall(Http.JSONDecode,Http,raw)
+        if not decoded or type(data)~="table" then
+            if status==429 then return nil,"rate_limited" end
+            return nil,"http_"..status
+        end
+        if status<200 or status>=300 then
+            if status==403 and data.error=="SCRIPT_BANNED" then
+                blocked=true
+                local reason=type(data.reason)=="string" and data.reason:sub(1,250) or ""
+                if player then
+                    pcall(function() player:Kick("Apple Cat Hub: Script access banned / Tài khoản bị ban khỏi script."..(reason~="" and "\n"..reason or "")) end)
+                end
+                return nil,"script_banned"
+            end
+            if status==403 and data.error=="AI_BANNED" then return nil,"ai_banned" end
+            if (status==401 or status==403) and type(data.error)=="string" and (data.error:match("^HANDSHAKE_") or data.error=="RAW_AUTH_REQUIRED") then return nil,"handshake" end
+            if data.error=="AI_DAILY_LIMIT" then return nil,"daily_limit" end
+            if data.error=="AI_PROVIDER_ERROR" then return nil,status==429 and "quota" or "provider_error" end
+            if status==429 then return nil,"rate_limited" end
+            if data.error=="AI_NOT_CONFIGURED" then return nil,"auth_missing" end
+            if data.error=="PROFILE_UNAVAILABLE" then return nil,"profile_unavailable" end
+            return nil,type(data.error)=="string" and data.error or "http_"..status
+        end
+        return data
+    end
+    local function renew()
+        local data,err=exchange("/api/handshake",{})
+        if type(data)~="table" or type(data.token)~="string" or data.token=="" then return false,err or "handshake" end
+        handshake=data.token
+        expires=os.clock()+240
+        return true
+    end
+    function AppleCatGateway:Request(path,body,wantRaw)
+        if blocked then return nil,"script_banned" end
+        if not player then return nil,"player_unavailable" end
+        body=type(body)=="table" and table.clone(body) or {}
+        body.roblox_user_id=player.UserId
+        body.place_id=game.PlaceId
+        for _=1,2 do
+            if not handshake or os.clock()>=expires then
+                local ready,err=renew()
+                if not ready then return nil,err end
+            end
+            local data,err=exchange(path,body,{["x-xngot-handshake"]=handshake,["x-xngot-request-id"]=Http:GenerateGUID(false):lower()},wantRaw)
+            if err~="handshake" then return data,err end
+            handshake=nil
+        end
+        return nil,"handshake"
+    end
+    function AppleCatGateway:Check(scope)
+        local data,err=self:Request("/api/v1/applecat/access",{scope=scope or "script"})
+        if type(data)=="table" and data.success==true then return true end
+        return false,err or "access_unverified"
+    end
+end
 
-    local payload = { hwid = hwid, roblox_user_id = Players.LocalPlayer.UserId, place_id = game.PlaceId, script_id = scriptId }
+local AppleCatSession = {}
+do
+    local shared=_G
+    if type(getgenv)=="function" then
+        local ok,e=pcall(getgenv)
+        if ok and type(e)=="table" then shared=e end
+    end
+    function AppleCatSession:Get()
+        local data=shared.__AppleCatSessionV6
+        if type(data)=="table" and data.user_id==Players.LocalPlayer.UserId then return data end
+        return {}
+    end
+    function AppleCatSession:Set(data)
+        shared.__AppleCatSessionV6=data
+    end
+    function AppleCatSession:Payload()
+        local data=self:Get()
+        local hwid=data.hwid
+        if not hwid and type(gethwid)=="function" then
+            local ok,value=pcall(gethwid)
+            if ok and type(value)=="string" and #value<=256 then hwid=value end
+        end
+        return {key=data.key,hwid=hwid,script_id=data.script_id}
+    end
+end
+
+local XN = { Base = "https://api.xngotrouter.indevs.in", Interval = 30 }
+function XN.connect(scriptId,heartbeat)
+    if scriptId~=nil then assert(type(scriptId)=="string" and #scriptId==12 and scriptId:match("^[a-z0-9]+$"),"Invalid raw script ID") end
+    local hwid
+    if type(gethwid)=="function" then
+        local ok,value=pcall(gethwid)
+        if ok and type(value)=="string" and #value<=256 then hwid=value end
+    end
+    local payload={hwid=hwid,script_id=scriptId}
+    local state,err=AppleCatGateway:Request("/api/v1/applecat/state",payload)
+    if type(state)~="table" or not state.success or type(state.policy)~="table" then error(err or "access_unverified",0) end
+    local function verify(key)
+        local p=table.clone(payload)
+        p.key=key
+        local check,why=AppleCatGateway:Request("/api/v1/check-key",p)
+        if type(check)~="table" or check.valid~=true then return false,why or "INVALID_KEY" end
+        local valid,reason=AppleCatGateway:Request("/api/v1/verify",p)
+        if type(valid)~="table" or valid.valid~=true then return false,reason or "INVALID_KEY" end
+        payload.key=key
+        return true
+    end
+    local function authenticate()
+        if state.policy.keyless then
+            -- Keep a previously verified premium/key session when available, otherwise skip UI.
+            local current=AppleCatSession:Get()
+            if type(current.key)=="string" and hwid then
+                local valid=verify(current.key)
+                if valid then return end
+            end
+            if not state.policy.requires_hwid then payload.hwid=nil end
+            local ok,reason=verify(nil)
+            if not ok then error(reason or "KEYLESS_ACCESS_REQUIRED",0) end
+            return
+        end
+        if not hwid then error("HWID_REQUIRED",0) end
+        local old=AppleCatSession:Get()
+        if type(old.key)=="string" then
+            local ok=verify(old.key)
+            if ok then return end
+        end
+        -- Ophyn is the UI supplied by the user. Credentials are validated only against the configured xNgot server.
+        local ok,source=pcall(function() return game:HttpGet("https://ophyn.space/interface") end)
+        if not ok or type(source)~="string" or #source>4*1024*1024 then error("Ophyn key interface unavailable.",0) end
+        local compiled,chunk=pcall(loadstring,source)
+        if not compiled or type(chunk)~="function" then error("Ophyn key interface could not compile.",0) end
+        local loaded,Ophyn=pcall(chunk)
+        if not loaded or type(Ophyn)~="table" or type(Ophyn.new)~="function" then error("Ophyn key interface unavailable.",0) end
+        local accepted=false
+        local validatedKey=nil
+        local function checkKey(key)
+            if type(key)~="string" then return false,"Invalid key" end
+            key=key:match("^%s*(.-)%s*$")
+            local valid,why=verify(key)
+            if valid then validatedKey=key end
+            return valid,why
+        end
+        gui.Enabled=false
+        local opened,openErr=pcall(function()
+            Ophyn.new({
+                Title="Apple Cat Hub", Description=T.keyPrompt,
+                Logo="rbxassetid://111673746737789",Theme="Plant-Dark",Folder="AppleCatHub-KSY",
+                getkey=true, discord_link=CONFIG.DiscordInvite, Discord=CONFIG.DiscordInvite~="" and "true" or "false",Website="false",
+                KeySystem={SaveKey=true,API={{
+                    Type="custom",ServiceId="applecat",
+                    GetKeyLink=function()
+                        local data,why=AppleCatGateway:Request("/api/v1/get-key-url",{hwid=hwid})
+                        if type(data)=="table" and type(data.url)=="string" and data.url:match("^https://api%.xngotrouter%.indevs%.in/") then return data.url end
+                        return nil,why or "Get Key unavailable"
+                    end,
+                    CheckKey=function(key) return checkKey(key) end,
+                }}},
+                Callback=function(key)
+                    if not alive or cancelled or accepted then return end
+                    if type(key)~="string" then return end
+                    key=key:match("^%s*(.-)%s*$")
+                    if validatedKey~=key then
+                        local verified=checkKey(key)
+                        if not verified then return end
+                    end
+                    if payload.key==key then accepted=true end
+                end,
+            })
+        end)
+        if not opened then gui.Enabled=true error("Ophyn key interface could not open.",0) end
+        local deadline=os.clock()+900
+        while alive and not cancelled and not accepted and os.clock()<deadline do task.wait(.15) end
+        if gui.Parent then gui.Enabled=true end
+        if not accepted then error("KEY_CANCELLED",0) end
+    end
+    local function authorize()
+        authenticate()
+        AppleCatSession:Set({key=payload.key,hwid=payload.hwid,script_id=scriptId,user_id=Players.LocalPlayer.UserId})
+        return true
+    end
     local function downloadRaw()
-        local status, body = post("/loader/v1/raw/" .. scriptId, payload)
-        assert(status == 200, "Raw download failed (HTTP " .. tostring(status) .. "): " .. tostring(body):sub(1, 300))
-        return body
+        local path=scriptId and ("/loader/v1/raw/"..scriptId) or "/api/v1/script"
+        local data,why=AppleCatGateway:Request(path,payload,true)
+        if type(data)~="string" then error(why or "RAW_UNAVAILABLE",0) end
+        return data
+    end
+    local function revalidate()
+        local allowed,why=AppleCatGateway:Check("script")
+        if not allowed then return false,why end
+        local valid,reason=AppleCatGateway:Request("/api/v1/check-key",payload)
+        return type(valid)=="table" and valid.valid==true,reason
     end
     local function startHeartbeat(isActive)
         task.spawn(function()
-            while isActive() do
-                local ok, status, body = pcall(post, "/api/v1/heartbeat", payload)
-                if not ok or status ~= 200 then
-                    warn("xNgot Hub heartbeat failed: " .. tostring(ok and body or status))
+            local nextPresence=0
+            while isActive() and player.Parent and not AppleCatGateway:Blocked() do
+                local allowed,why=AppleCatGateway:Check("script")
+                if why=="script_banned" then break end
+                if not allowed then warn("[AppleHub Loader] Access verification unavailable: "..tostring(why)) end
+                if allowed and heartbeat and os.clock()>=nextPresence then
+                    nextPresence=os.clock()+60
+                    local result,reason=AppleCatGateway:Request("/api/v1/heartbeat",payload)
+                    if reason=="script_banned" then break end
+                    if not result then warn("[AppleHub Loader] Heartbeat: "..tostring(reason)) end
                 end
                 task.wait(XN.Interval)
             end
         end)
     end
-    return { downloadRaw = downloadRaw, startHeartbeat = startHeartbeat }
+    return {authorize=authorize,downloadRaw=downloadRaw,revalidate=revalidate,startHeartbeat=startHeartbeat}
 end
 
 local function launch()
@@ -6337,18 +6534,25 @@ local function launch()
 
     setRow(2,"active")
     local connection, startHeartbeat
-    if route.ScriptId or route.Heartbeat then
-        setStatus(T.check,"Handshake...")
-        local authOK,authResult,authReason=timedCall(function() return XN.connect(route.ScriptId) end,CONFIG.DownloadTimeout)
+    do
+        setStatus(T.check,T.accessCheck)
+        local authOK,authResult,authReason=timedCall(function() return XN.connect(route.ScriptId,route.Heartbeat==true) end,CONFIG.DownloadTimeout)
         if not alive or authReason=="cancelled" then return end
-        if not authOK then return fail(2,T.failed,tostring(authResult)) end
+        if not authOK then return fail(2,T.failed,authResult=="script_banned" and T.scriptBanned or T.accessFailed.." ("..tostring(authResult)..")") end
         connection=authResult
-        if route.Heartbeat then startHeartbeat=connection.startHeartbeat end
+        startHeartbeat=connection.startHeartbeat
+        setStatus(T.check,T.keyPrompt)
+        local authorized,authorizationError=pcall(connection.authorize)
+        if not alive or cancelled then return end
+        if not authorized then return fail(2,T.failed,authorizationError=="script_banned" and T.scriptBanned or T.accessFailed.." ("..tostring(authorizationError)..")") end
     end
     local url=type(route.URL)=="string" and route.URL:match("^%s*(.-)%s*$") or ""
     local filename=type(route.LocalFile)=="string" and route.LocalFile or ""
     local ok,source,reason
-    if url~="" then
+    if route.GlobalScript==true and not route.ScriptId then
+        setStatus(T.download,T.network)
+        ok,source,reason=timedCall(connection.downloadRaw,CONFIG.DownloadTimeout)
+    elseif url~="" then
         if not url:match("^https://[^%s]+$") then return fail(2,T.failed,T.invalidURL) end
         setStatus(T.download,T.network)
         if route.ScriptId then
@@ -6365,7 +6569,7 @@ local function launch()
         return fail(2,T.failed,T.missingURL)
     end
     if not alive or reason=="cancelled" then return end
-    if not ok then return fail(2,T.failed,source or "Source request failed") end
+    if not ok then return fail(2,T.failed,source=="script_banned" and T.scriptBanned or source or T.accessFailed) end
     if type(source)~="string" or #source>CONFIG.MaxScriptBytes then return fail(2,T.failed,T.invalidSource) end
     source=source:gsub("^\239\187\191","")
     if source:match("^%s*$") or source:match("^%s*<") then return fail(2,T.failed,T.invalidSource) end
@@ -6387,6 +6591,17 @@ local function launch()
         return fail(4,T.failed,T.unsupportedDetail)
     end
 
+    setStatus(T.check,T.accessCheck)
+    local checked,permitted,checkReason=timedCall(function()
+        local allowed,why=connection.revalidate()
+        if not allowed then error(why or "access_unverified",0) end
+        return true
+    end,CONFIG.DownloadTimeout)
+    if not alive or cancelled or checkReason=="cancelled" then return end
+    if not checked or permitted~=true then
+        return fail(4,T.failed,permitted=="script_banned" and T.scriptBanned or T.accessFailed)
+    end
+    if game.PlaceId~=placeId or game.GameId~=universeId then return fail(4,T.failed,T.unsupportedDetail) end
     setRow(4,"active")
     setProgress(.85)
     setStatus(T.launch,T.launchDetail)
@@ -6416,11 +6631,11 @@ local function launch()
     end)
     if startHeartbeat then
         -- A newer launch replaces the old heartbeat loop.
-        local token={}
-        if env then env.__AppleHubHeartbeat=token end
+        local token=game:GetService("HttpService"):GenerateGUID(false)
+        playerGui:SetAttribute("AppleHubLoaderHeartbeat_v5",token)
         startHeartbeat(function()
             if finished and not runOK then return false end
-            return not env or env.__AppleHubHeartbeat==token
+            return playerGui.Parent~=nil and playerGui:GetAttribute("AppleHubLoaderHeartbeat_v5")==token
         end)
     end
     local function newGuiReady()
