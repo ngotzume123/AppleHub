@@ -1,3 +1,20 @@
+local FLAG_URL = "https://raw.githubusercontent.com/ngotzume123/AppleHub/refs/heads/main/BaoTriSever"
+local SCRIPT_URL = "https://raw.githubusercontent.com/ngotzume123/AppleHub/refs/heads/main/Resource/Maintenance.lua"
+
+local ok, flag = pcall(function()
+    return game:HttpGet(FLAG_URL .. "?t=" .. os.time())
+end)
+
+if ok and flag:lower():match("^%s*true%s*$") then
+    local success, err = pcall(function()
+        loadstring(game:HttpGet(SCRIPT_URL .. "?t=" .. os.time()))()
+    end)
+    if not success then
+        warn("Lỗi Maintenance.lua: " .. tostring(err))
+    end
+    return -- đang bảo trì: dừng, không chạy code phía dưới
+end
+
 -- {
 --     Name = "Your Game",
 --     Places = { [123456789] = "Main World", [234567890] = "World 2" },
