@@ -51,6 +51,7 @@ local GAMES = {
         Heartbeat = true,
         ScriptId = "vsw4kakqhsdo",
     },
+    {
         Name = "Legends Of Speed",
         Places = {},
         Universes = {
