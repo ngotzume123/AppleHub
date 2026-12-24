@@ -51,6 +51,17 @@ local GAMES = {
         Heartbeat = true,
         ScriptId = "vsw4kakqhsdo",
     },
+        Name = "Legends Of Speed",
+        Places = {},
+        Universes = {
+          [3101667897] = true,
+        },
+        URL = "https://api.xngotrouter.indevs.in/loader/v1/raw/033egv0ttbl9",
+        ReadyGui = "AppleHub_NIER_UI",
+        ReadyAttribute = "NierReady",
+        Heartbeat = true,
+        ScriptId = "033egv0ttbl9",
+    },
 }
 
 local CONFIG = {
