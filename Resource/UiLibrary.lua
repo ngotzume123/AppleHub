@@ -33,6 +33,7 @@ do
     local endpoint = "https://api.xngotrouter.indevs.in"
     local fingerprint = Http:GenerateGUID(false):lower()
     local handshake, expires = nil, 0
+    local quotaUntil = 0
     local blocked = false
     local transport = type(request)=="function" and request
         or type(http_request)=="function" and http_request
@@ -52,6 +53,7 @@ do
     function AppleCatGateway:Available() return transport ~= nil end
     local function exchange(path,body,headers,wantRaw)
         if blocked then return nil,"script_banned" end
+        if os.clock()<quotaUntil then return nil,"worker_daily_limit" end
         if not transport then return nil,"unsupported" end
         local ok,encoded=pcall(Http.JSONEncode,Http,body or {})
         if not ok then return nil,"encode" end
@@ -65,6 +67,11 @@ do
         if wantRaw and status==200 then return raw end
         local decoded,data=pcall(Http.JSONDecode,Http,raw)
         if not decoded or type(data)~="table" then
+            local lower=raw:lower()
+            if status>=400 and lower:find("1027",1,true) and (lower:find("cloudflare",1,true) or lower:find("plan limits",1,true)) then
+                quotaUntil=os.clock()+300
+                return nil,"worker_daily_limit"
+            end
             if status==429 then return nil,"rate_limited" end
             return nil,"http_"..status
         end
@@ -95,11 +102,13 @@ do
         local data,err=exchange("/api/handshake",{})
         if type(data)~="table" or type(data.token)~="string" or data.token=="" then return false,err or "handshake" end
         handshake=data.token
-        expires=os.clock()+240
+        local ttl=type(data.expires_at)=="number" and (data.expires_at-DateTime.now().UnixTimestampMillis)/1000-15 or 240
+        expires=os.clock()+math.clamp(ttl,1,285)
         return true
     end
     function AppleCatGateway:Request(path,body,wantRaw)
         if blocked then return nil,"script_banned" end
+        if os.clock()<quotaUntil then return nil,"worker_daily_limit" end
         if not player then return nil,"player_unavailable" end
         body=type(body)=="table" and table.clone(body) or {}
         body.roblox_user_id=player.UserId
@@ -21640,11 +21649,15 @@ do
         return false,err
     end
     task.spawn(function()
+        local pollDelay=45
         while gui.Parent and not AppleCatGateway:Blocked() do
             if os.clock()>=state.nextPoll then
-                state.nextPoll=os.clock()+30
                 local ok,err=WindowElements:RefreshServerState()
                 if err=="script_banned" then break end
+                if ok then pollDelay=45
+                elseif err=="worker_daily_limit" then pollDelay=300
+                else pollDelay=math.min(pollDelay*2,300) end
+                state.nextPoll=os.clock()+pollDelay
             end
             if state.active and not state.active.dialog and not IslandApi:IsShowing(state.owner) then state.active=nil end
             nextNotice()
