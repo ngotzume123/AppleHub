@@ -6299,6 +6299,7 @@ do
     local endpoint = "https://api.xngotrouter.indevs.in"
     local fingerprint = Http:GenerateGUID(false):lower()
     local handshake, expires = nil, 0
+    local quotaUntil = 0
     local blocked = false
     local transport = type(request)=="function" and request
         or type(http_request)=="function" and http_request
@@ -6318,6 +6319,7 @@ do
     function AppleCatGateway:Available() return transport ~= nil end
     local function exchange(path,body,headers,wantRaw)
         if blocked then return nil,"script_banned" end
+        if os.clock()<quotaUntil then return nil,"worker_daily_limit" end
         if not transport then return nil,"unsupported" end
         local ok,encoded=pcall(Http.JSONEncode,Http,body or {})
         if not ok then return nil,"encode" end
@@ -6331,6 +6333,11 @@ do
         if wantRaw and status==200 then return raw end
         local decoded,data=pcall(Http.JSONDecode,Http,raw)
         if not decoded or type(data)~="table" then
+            local lower=raw:lower()
+            if status>=400 and lower:find("1027",1,true) and (lower:find("cloudflare",1,true) or lower:find("plan limits",1,true)) then
+                quotaUntil=os.clock()+300
+                return nil,"worker_daily_limit"
+            end
             if status==429 then return nil,"rate_limited" end
             return nil,"http_"..status
         end
@@ -6358,11 +6365,13 @@ do
         local data,err=exchange("/api/handshake",{})
         if type(data)~="table" or type(data.token)~="string" or data.token=="" then return false,err or "handshake" end
         handshake=data.token
-        expires=os.clock()+240
+        local ttl=type(data.expires_at)=="number" and (data.expires_at-DateTime.now().UnixTimestampMillis)/1000-15 or 240
+        expires=os.clock()+math.clamp(ttl,1,285)
         return true
     end
     function AppleCatGateway:Request(path,body,wantRaw)
         if blocked then return nil,"script_banned" end
+        if os.clock()<quotaUntil then return nil,"worker_daily_limit" end
         if not player then return nil,"player_unavailable" end
         body=type(body)=="table" and table.clone(body) or {}
         body.roblox_user_id=player.UserId
@@ -6521,16 +6530,19 @@ function XN.connect(scriptId,heartbeat)
         task.spawn(function()
             local nextPresence=0
             while isActive() and player.Parent and not AppleCatGateway:Blocked() do
-                local allowed,why=AppleCatGateway:Check("script")
-                if why=="script_banned" then break end
-                if not allowed then warn("[AppleHub Loader] Access verification unavailable: "..tostring(why)) end
-                if allowed and heartbeat and os.clock()>=nextPresence then
+                -- Heartbeat already checks script bans and key/HWID on the server.
+                -- Avoid a duplicate access request on presence ticks.
+                local allowed,why
+                if heartbeat and os.clock()>=nextPresence then
                     nextPresence=os.clock()+60
                     local result,reason=AppleCatGateway:Request("/api/v1/heartbeat",payload)
-                    if reason=="script_banned" then break end
-                    if not result then warn("[AppleHub Loader] Heartbeat: "..tostring(reason)) end
+                    allowed,why=type(result)=="table" and result.success==true,reason
+                else
+                    allowed,why=AppleCatGateway:Check("script")
                 end
-                task.wait(XN.Interval)
+                if why=="script_banned" then break end
+                if not allowed then warn("[AppleHub Loader] Access verification unavailable: "..tostring(why)) end
+                task.wait(why=="worker_daily_limit" and 300 or XN.Interval+math.random(0,2))
             end
         end)
     end
