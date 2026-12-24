@@ -2,8 +2,8 @@ local Players = game:GetService("Players")
 local CoreGui = game:GetService("CoreGui")
 local TweenService = game:GetService("TweenService")
 
--- Kết thúc: 07:00 ngày 24/12/2026 giờ VN (= 00:00 UTC)
-local END_TIME = DateTime.fromUniversalTime(2026, 12, 24, 0, 0, 0).UnixTimestamp
+-- Kết thúc: 07:00 ngày 25/12/2026 giờ VN (= 00:00 UTC)
+local END_TIME = DateTime.fromUniversalTime(2026, 12, 25, 0, 0, 0).UnixTimestamp
 
 if os.time() >= END_TIME then
 	return false -- hết bảo trì
