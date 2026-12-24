@@ -54,7 +54,7 @@ local GAMES = {
         Name = "Legends Of Speed",
         Places = {},
         Universes = {
-          [3101667897] = true,
+          [1119466531] = true,
         },
         URL = "https://api.xngotrouter.indevs.in/loader/v1/raw/033egv0ttbl9",
         ReadyGui = "AppleHub_NIER_UI",
