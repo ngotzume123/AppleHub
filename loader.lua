@@ -33,11 +33,11 @@ local GAMES = {
         Universes = {
           [994732206] = true,
         },
-        URL = "https://api.xngotrouter.indevs.in/loader/v1/raw/229cz4a1t0mx",
+        URL = "https://api.xngotrouter.indevs.in/loader/v1/raw/kvxmfl6f54ze",
         ReadyGui = "AppleHub_NIER_UI",
         ReadyAttribute = "NierReady",
         Heartbeat = true,
-        ScriptId = "229cz4a1t0mx",
+        ScriptId = "kvxmfl6f54ze",
     },
     {
         Name = "Driving Empire",
